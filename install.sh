@@ -314,7 +314,7 @@ else
     fi
 
     VER_NO_V="${TAG#v}"
-    ARCHIVE_NAME="apman_${VER_NO_V}_linux_${ARCH}.tar.gz"
+    ARCHIVE_NAME="apman-${VER_NO_V}-${ARCH}.tar.gz"
     BASE_URL="https://github.com/${REPO}/releases/download/${TAG}"
     TARBALL_PATH="${TMP_DIR}/${ARCHIVE_NAME}"
     CHECKSUMS_PATH="${TMP_DIR}/checksums.txt"

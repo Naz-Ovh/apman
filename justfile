@@ -74,7 +74,7 @@ package-tarball arch="amd64" ver=version:
     for size in 16 22 24 32 48 64 128 256 512; do
         install -Dm644 "assets/brand/icon/png/apman-${size}.png" "$stage_dir/share/icons/hicolor/${size}x${size}/apps/apman.png"
     done
-    tar -C "$stage_dir" -czf "dist/apman_${ver_clean}_linux_{{arch}}.tar.gz" .
+    tar -C "$stage_dir" -czf "dist/apman-${ver_clean}-{{arch}}.tar.gz" .
     rm -rf "$stage_dir"
 
 # Build .deb, .rpm, and Arch .pkg.tar.zst packages via nFPM for <arch>.
@@ -90,6 +90,6 @@ package arch="amd64" ver=version: (package-tarball arch ver)
     cfg="$(mktemp /tmp/apman-nfpm.XXXXXX.yaml)"
     trap 'rm -f "$cfg"' EXIT
     sed -e "s|\${GOARCH}|{{arch}}|g" -e "s|\${VERSION}|${ver_clean}|g" packaging/nfpm.yaml > "$cfg"
-    for pkg in deb rpm archlinux; do
-        nfpm package --config "$cfg" --packager "$pkg" --target dist/
-    done
+    nfpm package --config "$cfg" --packager deb --target "dist/apman-${ver_clean}-{{arch}}.deb"
+    nfpm package --config "$cfg" --packager rpm --target "dist/apman-${ver_clean}-{{arch}}.rpm"
+    nfpm package --config "$cfg" --packager archlinux --target "dist/apman-${ver_clean}-{{arch}}.pkg.tar.zst"
