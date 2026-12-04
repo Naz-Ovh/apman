@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<!--
+  apman README banner. Render at 1280x400 with 2x scale, e.g.:
+    google-chrome --headless=new --hide-scrollbars --force-device-scale-factor=2 \
+      --window-size=1280,400 --screenshot=banner-light.png "file://$PWD/banner.html"
+    ... --screenshot=banner-dark.png "file://$PWD/banner.html?dark"
+  Optional: ?tag=2 or ?tag=3 picks one of the alternative taglines below.
+-->
+<html>
+<head>
+<meta charset="utf-8">
+<title>apman banner</title>
+<style>
+  :root { --bg: #F4F1EA; --ink: #15161B; --muted: #5B5E66; --ring: #15161B; }
+  .dark { --bg: #15161B; --ink: #F4F1EA; --muted: #A3A6AE; --ring: #F4F1EA; }
+  html, body { margin: 0; width: 1280px; height: 400px; overflow: hidden; }
+  body {
+    background: var(--bg);
+    font-family: "Geist", "Inter", system-ui, sans-serif;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    position: relative;
+  }
+  /* faint hex orbits as background texture */
+  .orbit { position: absolute; fill: none; stroke: var(--ring); stroke-linecap: round; }
+  .o1 { width: 560px; right: -150px; top: -120px; opacity: .05; }
+  .o2 { width: 360px; left: -120px; bottom: -150px; opacity: .04; }
+  .logo { height: 112px; display: block; position: relative; }
+  .tag {
+    position: relative; margin-top: 34px;
+    font-size: 30px; font-weight: 500; letter-spacing: -0.01em; color: var(--muted);
+  }
+  .tag b { color: var(--ink); font-weight: 600; }
+</style>
+</head>
+<body>
+  <svg class="orbit o1" viewBox="0 0 100 100"><path stroke-width="9" d="M55.89,13.4L78.75,26.6M84.64,36.8L84.64,63.2M78.75,73.4L55.89,86.6M44.11,86.6L21.25,73.4M15.36,63.2L15.36,36.8M21.25,26.6L44.11,13.4"/></svg>
+  <svg class="orbit o2" viewBox="0 0 100 100"><path stroke-width="9" d="M55.89,13.4L78.75,26.6M84.64,36.8L84.64,63.2M78.75,73.4L55.89,86.6M44.11,86.6L21.25,73.4M15.36,63.2L15.36,36.8M21.25,26.6L44.11,13.4"/></svg>
+  <img class="logo" id="logo" src="apman-logo.svg" alt="apman">
+  <div class="tag" id="tag"></div>
+<script>
+  const q = location.search;
+  const dark = q.includes('dark');
+  if (dark) { document.body.classList.add('dark'); document.getElementById('logo').src = 'apman-logo-dark.svg'; }
+  const tags = {
+    1: 'Install, integrate and update your AppImages — <b>effortlessly.</b>',
+    2: 'AppImages, <b>managed effortlessly.</b>',
+    3: 'Your AppImages — <b>installed, integrated and always up to date.</b>',
+  };
+  const m = q.match(/tag=(\d)/);
+  document.getElementById('tag').innerHTML = tags[m ? m[1] : 1];
+</script>
+</body>
+</html>

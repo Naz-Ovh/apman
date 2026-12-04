@@ -6,6 +6,7 @@
 | `apman-symbol*.svg` | Symbol on its own (favicons, avatars, small spaces) |
 | `apman-wordmark*.svg` | Typographic logo on its own |
 | `icon/apman.svg`, `icon/png/apman-{16…512}.png` | Desktop app icon: free-form, no tile (hicolor sizes) |
+| `banner-light.png`, `banner-dark.png` | README banner, 2560×800 (from `banner.html`; tagline options shown in `preview-9.png`) |
 | `preview-concepts.png`, `preview-1…8.png` | Directions explored on the way here (the final one is variant 3 · Hex orbit in `preview-8.png`) |
 
 Each mark comes in three variants: default (light backgrounds), `-dark` (dark backgrounds) and `-mono` (`currentColor`, single colour).
