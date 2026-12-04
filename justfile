@@ -87,8 +87,9 @@ package arch="amd64" ver=version: (package-tarball arch ver)
     fi
     ver_clean="{{ver}}"
     ver_clean="${ver_clean#v}"
-    export GOARCH="{{arch}}"
-    export VERSION="$ver_clean"
+    cfg="$(mktemp /tmp/apman-nfpm.XXXXXX.yaml)"
+    trap 'rm -f "$cfg"' EXIT
+    sed -e "s|\${GOARCH}|{{arch}}|g" -e "s|\${VERSION}|${ver_clean}|g" packaging/nfpm.yaml > "$cfg"
     for pkg in deb rpm archlinux; do
-        nfpm package --config packaging/nfpm.yaml --packager "$pkg" --target dist/
+        nfpm package --config "$cfg" --packager "$pkg" --target dist/
     done
