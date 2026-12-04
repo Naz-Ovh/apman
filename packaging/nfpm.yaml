@@ -1,0 +1,91 @@
+name: apman
+arch: "${GOARCH}"
+platform: linux
+version: "${VERSION}"
+section: utils
+priority: optional
+maintainer: "Naz-Ovh <hi@naz.ovh>"
+description: |
+  AppImage Manager for Linux.
+  Integrate, update, manage CLI symlinks, and launch AppImage applications cleanly.
+homepage: https://github.com/Naz-Ovh/apman
+license: MIT
+
+contents:
+  - src: ./dist/apman_linux_${GOARCH}/apman
+    dst: /usr/bin/apman
+    file_info:
+      mode: 0755
+
+  - src: ./packaging/apman.desktop
+    dst: /usr/share/applications/apman.desktop
+    file_info:
+      mode: 0644
+
+  - src: ./assets/brand/icon/apman.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/apman.svg
+    file_info:
+      mode: 0644
+
+  - src: ./assets/brand/icon/png/apman-16.png
+    dst: /usr/share/icons/hicolor/16x16/apps/apman.png
+    file_info:
+      mode: 0644
+  - src: ./assets/brand/icon/png/apman-22.png
+    dst: /usr/share/icons/hicolor/22x22/apps/apman.png
+    file_info:
+      mode: 0644
+  - src: ./assets/brand/icon/png/apman-24.png
+    dst: /usr/share/icons/hicolor/24x24/apps/apman.png
+    file_info:
+      mode: 0644
+  - src: ./assets/brand/icon/png/apman-32.png
+    dst: /usr/share/icons/hicolor/32x32/apps/apman.png
+    file_info:
+      mode: 0644
+  - src: ./assets/brand/icon/png/apman-48.png
+    dst: /usr/share/icons/hicolor/48x48/apps/apman.png
+    file_info:
+      mode: 0644
+  - src: ./assets/brand/icon/png/apman-64.png
+    dst: /usr/share/icons/hicolor/64x64/apps/apman.png
+    file_info:
+      mode: 0644
+  - src: ./assets/brand/icon/png/apman-128.png
+    dst: /usr/share/icons/hicolor/128x128/apps/apman.png
+    file_info:
+      mode: 0644
+  - src: ./assets/brand/icon/png/apman-256.png
+    dst: /usr/share/icons/hicolor/256x256/apps/apman.png
+    file_info:
+      mode: 0644
+  - src: ./assets/brand/icon/png/apman-512.png
+    dst: /usr/share/icons/hicolor/512x512/apps/apman.png
+    file_info:
+      mode: 0644
+
+scripts:
+  postinstall: ./packaging/scripts/postinstall.sh
+  postremove: ./packaging/scripts/postremove.sh
+
+recommends:
+  - libgtk-3-0
+  - desktop-file-utils
+  - xdg-utils
+
+overrides:
+  deb:
+    recommends:
+      - libgtk-3-0
+      - desktop-file-utils
+      - xdg-utils
+  rpm:
+    recommends:
+      - gtk3
+      - desktop-file-utils
+      - xdg-utils
+  archlinux:
+    recommends:
+      - "gtk3: GUI support"
+      - "desktop-file-utils: desktop entry database updates"
+      - "xdg-utils: desktop integration helpers"

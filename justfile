@@ -46,11 +46,49 @@ tidy:
 # Build and install the binary for the current user.
 install: build
     install -Dm755 {{bin}} "$HOME/.local/bin/apman"
+    @echo "Run 'apman register' (or enable it in apman Settings) to open clicked .AppImage files with apman."
 
 # Remove the installed binary.
 uninstall:
     rm -f "$HOME/.local/bin/apman"
+    rm -f "$HOME/.local/share/applications/apman.desktop"
 
 # Remove build artifacts.
 clean:
-    rm -rf bin
+    rm -rf bin dist
+
+# Build Linux release binary and .tar.gz archive for <arch> (amd64 or arm64).
+package-tarball arch="amd64" ver=version:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    ver_clean="{{ver}}"
+    ver_clean="${ver_clean#v}"
+    bin_dir="dist/apman_linux_{{arch}}"
+    stage_dir="dist/stage_linux_{{arch}}"
+    rm -rf "$bin_dir" "$stage_dir"
+    mkdir -p "$bin_dir" "$stage_dir/share/applications" "$stage_dir/share/icons/hicolor/scalable/apps"
+    GOOS=linux GOARCH="{{arch}}" CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version={{ver}}" -o "$bin_dir/apman" ./cmd/apman
+    install -Dm755 "$bin_dir/apman" "$stage_dir/apman"
+    install -Dm644 packaging/apman.desktop "$stage_dir/share/applications/apman.desktop"
+    install -Dm644 assets/brand/icon/apman.svg "$stage_dir/share/icons/hicolor/scalable/apps/apman.svg"
+    for size in 16 22 24 32 48 64 128 256 512; do
+        install -Dm644 "assets/brand/icon/png/apman-${size}.png" "$stage_dir/share/icons/hicolor/${size}x${size}/apps/apman.png"
+    done
+    tar -C "$stage_dir" -czf "dist/apman_${ver_clean}_linux_{{arch}}.tar.gz" .
+    rm -rf "$stage_dir"
+
+# Build .deb, .rpm, and Arch .pkg.tar.zst packages via nFPM for <arch>.
+package arch="amd64" ver=version: (package-tarball arch ver)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if ! command -v nfpm >/dev/null 2>&1; then
+        echo "error: nfpm is required for 'just package' (install via: go install github.com/goreleaser/nfpm/v2/cmd/nfpm@latest)" >&2
+        exit 1
+    fi
+    ver_clean="{{ver}}"
+    ver_clean="${ver_clean#v}"
+    export GOARCH="{{arch}}"
+    export VERSION="$ver_clean"
+    for pkg in deb rpm archlinux; do
+        nfpm package --config packaging/nfpm.yaml --packager "$pkg" --target dist/
+    done

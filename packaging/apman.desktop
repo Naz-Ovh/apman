@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Apman
+GenericName=AppImage Manager
+Comment=Manage, integrate, and update AppImage applications
+Exec=apman %F
+Icon=apman
+Terminal=false
+Categories=Utility;System;
+Keywords=AppImage;Application;Manager;Launcher;
+MimeType=application/vnd.appimage;application/x-iso9660-appimage;application/x-appimage;
+StartupNotify=true
+StartupWMClass=apman
