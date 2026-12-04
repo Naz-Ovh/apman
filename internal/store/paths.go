@@ -10,6 +10,7 @@ type Paths struct {
 	AppsDir    string
 	DataDir    string
 	IconsDir   string
+	BinDir     string
 	DBFile     string
 	DesktopDir string
 	ConfigFile string
@@ -27,9 +28,10 @@ func DefaultPaths() (Paths, error) {
 	dataDir := preferredPath(filepath.Join(dataHome, "apman"), filepath.Join(dataHome, "easy-appimage"), "apps.json")
 	configDir := preferredPath(filepath.Join(configHome, "apman"), filepath.Join(configHome, "easy-appimage"), "config.json")
 	return Paths{
-		AppsDir:    filepath.Join(home, "Applications"),
+		AppsDir:    filepath.Join(dataDir, "apps"),
 		DataDir:    dataDir,
 		IconsDir:   filepath.Join(dataDir, "icons"),
+		BinDir:     filepath.Join(home, ".local", "bin"),
 		DBFile:     filepath.Join(dataDir, "apps.json"),
 		DesktopDir: filepath.Join(dataHome, "applications"),
 		ConfigFile: filepath.Join(configDir, "config.json"),

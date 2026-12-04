@@ -9,9 +9,10 @@ import (
 )
 
 type Config struct {
-	AppsDir         string `json:"apps_dir,omitempty"`
-	KeepOldVersions bool   `json:"keep_old_versions"`
-	CheckOnStartup  bool   `json:"check_on_startup"`
+	AppsDir             string `json:"apps_dir,omitempty"`
+	KeepOldVersions     bool   `json:"keep_old_versions"`
+	CheckOnStartup      bool   `json:"check_on_startup"`
+	FileHandlerPrompted bool   `json:"file_handler_prompted,omitempty"`
 }
 
 func DefaultConfig() Config { return Config{CheckOnStartup: true} }

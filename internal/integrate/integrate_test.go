@@ -68,7 +68,7 @@ func fixture(t *testing.T, version string) string {
 func manager(t *testing.T) (*Manager, *int) {
 	t.Helper()
 	d := t.TempDir()
-	p := store.Paths{AppsDir: filepath.Join(d, "apps"), DataDir: d, IconsDir: filepath.Join(d, "icons"), DesktopDir: filepath.Join(d, "desktop"), DBFile: filepath.Join(d, "apps.json"), ConfigFile: filepath.Join(d, "config.json"), CacheDir: filepath.Join(d, "cache")}
+	p := store.Paths{AppsDir: filepath.Join(d, "apps"), DataDir: d, IconsDir: filepath.Join(d, "icons"), BinDir: filepath.Join(d, "bin"), DesktopDir: filepath.Join(d, "desktop"), DBFile: filepath.Join(d, "apps.json"), ConfigFile: filepath.Join(d, "config.json"), CacheDir: filepath.Join(d, "cache")}
 	if err := p.EnsureDirs(); err != nil {
 		t.Fatal(err)
 	}
@@ -248,5 +248,209 @@ func TestUnknown(t *testing.T) {
 		if !errors.Is(err, ErrNotInstalled) {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestFileHandlerRegistration(t *testing.T) {
+	m, refreshes := manager(t)
+	var mimeID string
+	var mimeTypes []string
+	m.SetMimeDefault = func(desktopID string, types []string) {
+		mimeID = desktopID
+		mimeTypes = types
+	}
+
+	if m.IsFileHandlerRegistered() {
+		t.Fatal("expected IsFileHandlerRegistered to be false initially")
+	}
+
+	if err := m.RegisterFileHandler("/usr/local/bin/apman"); err != nil {
+		t.Fatal(err)
+	}
+	if !m.IsFileHandlerRegistered() {
+		t.Fatal("expected IsFileHandlerRegistered to be true after registration")
+	}
+	if *refreshes != 1 {
+		t.Fatalf("expected 1 RefreshMenu call, got %d", *refreshes)
+	}
+	if mimeID != ApmanDesktopFilename || len(mimeTypes) != len(AppImageMIMETypes) {
+		t.Fatalf("unexpected SetMimeDefault call: id=%q types=%v", mimeID, mimeTypes)
+	}
+
+	b, err := os.ReadFile(m.HandlerDesktopPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	for _, want := range []string{
+		"Exec=/usr/local/bin/apman %U",
+		"Icon=" + m.HandlerIconPath(),
+		"MimeType=application/vnd.appimage;application/x-iso9660-appimage;application/x-appimage;",
+		"X-Apman-Handler=true",
+	} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("missing %q in:\n%s", want, s)
+		}
+	}
+	if _, err := os.Stat(m.HandlerIconPath()); err != nil {
+		t.Fatalf("expected apman icon at %s: %v", m.HandlerIconPath(), err)
+	}
+
+	// Re-register with a path containing spaces to ensure proper quoting.
+	if err := m.RegisterFileHandler("/opt/my apps/apman"); err != nil {
+		t.Fatal(err)
+	}
+	b, err = os.ReadFile(m.HandlerDesktopPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `Exec="/opt/my apps/apman" %U`) {
+		t.Fatalf("expected quoted Exec path, got:\n%s", string(b))
+	}
+
+	if err := m.UnregisterFileHandler(); err != nil {
+		t.Fatal(err)
+	}
+	if m.IsFileHandlerRegistered() {
+		t.Fatal("expected IsFileHandlerRegistered to be false after unregister")
+	}
+	if _, err := os.Stat(m.HandlerDesktopPath()); !os.IsNotExist(err) {
+		t.Fatalf("expected handler desktop file to be removed, err=%v", err)
+	}
+	if _, err := os.Stat(m.HandlerIconPath()); !os.IsNotExist(err) {
+		t.Fatalf("expected handler icon to be removed, err=%v", err)
+	}
+}
+
+func TestBinLinkLifecycle(t *testing.T) {
+	if got := SuggestBinName("Foo App", []byte("[Desktop Entry]\nExec=/usr/bin/foo-cli %U\n")); got != "foo-cli" {
+		t.Fatalf("SuggestBinName Exec = %q, want foo-cli", got)
+	}
+	if got := SuggestBinName("Quiet App", []byte("[Desktop Entry]\nExec=env FOO=1 bar\n")); got != "quiet-app" {
+		t.Fatalf("SuggestBinName fallback = %q, want quiet-app", got)
+	}
+	for _, bad := range []string{"", " ", ".", "..", "a/b", "a b", "bad$cmd"} {
+		if _, err := ValidateBinName(bad); err == nil {
+			t.Fatalf("expected ValidateBinName(%q) to fail", bad)
+		}
+	}
+
+	m, _ := manager(t)
+	src := fixture(t, "1.0")
+	a, err := m.Install(src, InstallOptions{BinName: "foo-cli"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantLink := filepath.Join(m.Paths.BinDir, "foo-cli")
+	if a.BinLink != wantLink {
+		t.Fatalf("BinLink=%q want %q", a.BinLink, wantLink)
+	}
+	if target, err := os.Readlink(wantLink); err != nil || target != a.Path {
+		t.Fatalf("Readlink=%q err=%v want %q", target, err, a.Path)
+	}
+
+	// Colliding with an existing regular file must fail and keep the existing file intact.
+	taken := filepath.Join(m.Paths.BinDir, "taken")
+	if err := os.WriteFile(taken, []byte("keep-me"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.SetBinLink(a.ID, "taken"); err == nil {
+		t.Fatal("expected collision error for taken")
+	}
+	if b, err := os.ReadFile(taken); err != nil || string(b) != "keep-me" {
+		t.Fatalf("conflicting file was modified: %q err=%v", b, err)
+	}
+
+	// Rename removes the old symlink and creates the new one.
+	a, err = m.SetBinLink(a.ID, "foo2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(wantLink); !os.IsNotExist(err) {
+		t.Fatalf("expected old symlink removed, err=%v", err)
+	}
+	newLink := filepath.Join(m.Paths.BinDir, "foo2")
+	if target, err := os.Readlink(newLink); err != nil || target != a.Path {
+		t.Fatalf("renamed symlink Readlink=%q err=%v", target, err)
+	}
+
+	// Replace keeps the symlink valid because AppImage is updated in-place.
+	if a, err = m.Replace(a.ID, fixture(t, "2.0")); err != nil {
+		t.Fatal(err)
+	}
+	if target, err := os.Readlink(newLink); err != nil || target != a.Path {
+		t.Fatalf("symlink broken after Replace: %q %v", target, err)
+	}
+
+	// Remove link explicitly clears BinLink and removes symlink.
+	if a, err = m.SetBinLink(a.ID, ""); err != nil || a.BinLink != "" {
+		t.Fatalf("SetBinLink clear failed: %+v err=%v", a, err)
+	}
+	if _, err := os.Lstat(newLink); !os.IsNotExist(err) {
+		t.Fatalf("expected symlink removed on clear, err=%v", err)
+	}
+
+	// Re-link then Remove deletes owned symlink cleanly.
+	if a, err = m.SetBinLink(a.ID, "foo3"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Remove(a.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(a.BinLink); !os.IsNotExist(err) {
+		t.Fatalf("expected symlink deleted on Remove, err=%v", err)
+	}
+
+	// If BinLink was replaced by a user's regular file, Remove must NOT delete it.
+	a2, err := m.Install(fixture(t, "1.0"), InstallOptions{BinName: "keep-nonlink"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(a2.BinLink)
+	if err := os.WriteFile(a2.BinLink, []byte("custom"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Remove(a2.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(a2.BinLink); err != nil || string(b) != "custom" {
+		t.Fatalf("non-owned file should not be removed: %q err=%v", b, err)
+	}
+}
+
+func TestReplaceWithOptions(t *testing.T) {
+	m, _ := manager(t)
+	a, err := m.Install(fixture(t, "1.0.0"), InstallOptions{BinName: "foo-cli"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.SetMarker(a.ID, "stale-marker"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.SetUpdateInfo(a.ID, "static|https://custom.example.com/foo.AppImage"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Self-replace must be rejected cleanly.
+	if _, err := m.ReplaceWithOptions(a.ID, a.Path, InstallOptions{}); err == nil {
+		t.Fatal("expected self-replace error")
+	}
+
+	v2 := fixture(t, "2.0.0")
+	updated, err := m.ReplaceWithOptions(a.ID, v2, InstallOptions{Move: false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(v2); err != nil {
+		t.Fatalf("expected source file kept when Move=false: %v", err)
+	}
+	if updated.Version != "2.0.0" || updated.UpdateMarker != "" {
+		t.Fatalf("expected version 2.0.0 and cleared marker, got %+v", updated)
+	}
+	if updated.UpdateInfo != "static|https://custom.example.com/foo.AppImage" || !updated.UpdateInfoUser {
+		t.Fatalf("expected user update info preserved, got %+v", updated)
+	}
+	if target, err := os.Readlink(updated.BinLink); err != nil || target != updated.Path {
+		t.Fatalf("expected CLI symlink preserved, target=%q err=%v", target, err)
 	}
 }

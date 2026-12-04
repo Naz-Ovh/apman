@@ -26,7 +26,7 @@ func TestDefaultPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.AppsDir != filepath.Join(home, "Applications") || p.DataDir != filepath.Join(home, ".local/share/apman") || p.DesktopDir != filepath.Join(home, ".local/share/applications") || p.ConfigFile != filepath.Join(home, ".config/apman/config.json") || p.CacheDir != filepath.Join(home, ".cache/apman") {
+	if p.AppsDir != filepath.Join(home, ".local/share/apman/apps") || p.DataDir != filepath.Join(home, ".local/share/apman") || p.BinDir != filepath.Join(home, ".local/bin") || p.DesktopDir != filepath.Join(home, ".local/share/applications") || p.ConfigFile != filepath.Join(home, ".config/apman/config.json") || p.CacheDir != filepath.Join(home, ".cache/apman") {
 		t.Fatalf("unexpected paths: %+v", p)
 	}
 
@@ -36,7 +36,7 @@ func TestDefaultPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.DataDir != filepath.Join(data, "apman") || p.ConfigFile != filepath.Join(config, "apman/config.json") || p.CacheDir != filepath.Join(cache, "apman") {
+	if p.AppsDir != filepath.Join(data, "apman/apps") || p.DataDir != filepath.Join(data, "apman") || p.ConfigFile != filepath.Join(config, "apman/config.json") || p.CacheDir != filepath.Join(cache, "apman") {
 		t.Fatalf("absolute XDG paths ignored: %+v", p)
 	}
 

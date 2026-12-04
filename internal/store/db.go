@@ -19,6 +19,7 @@ type App struct {
 	Path           string    `json:"path"`
 	DesktopFile    string    `json:"desktop_file"`
 	IconFile       string    `json:"icon_file"`
+	BinLink        string    `json:"bin_link,omitempty"`
 	UpdateInfo     string    `json:"update_info"`
 	UpdateInfoUser bool      `json:"update_info_user"`
 	UpdateMarker   string    `json:"update_marker"`
