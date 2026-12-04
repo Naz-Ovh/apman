@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"os"
 	"path"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type staticSource struct{ url string }
@@ -28,7 +30,8 @@ func (s staticSource) Check(ctx context.Context, c *http.Client, cur Current) (*
 	if err != nil {
 		return nil, err
 	}
-	if resp.StatusCode == 405 || resp.StatusCode == 501 {
+	switch resp.StatusCode {
+	case http.StatusBadRequest, http.StatusForbidden, http.StatusMethodNotAllowed, http.StatusNotImplemented:
 		resp.Body.Close()
 		resp, err = request(http.MethodGet, true)
 		if err != nil {
@@ -52,14 +55,26 @@ func (s staticSource) Check(ctx context.Context, c *http.Client, cur Current) (*
 	if size < 0 {
 		size = 0
 	}
+	lastMod := resp.Header.Get("Last-Modified")
 	marker := resp.Header.Get("ETag")
 	if marker == "" {
-		modified := resp.Header.Get("Last-Modified")
-		if modified == "" {
+		if lastMod == "" {
 			return nil, fmt.Errorf("update: server gives no way to detect changes")
 		}
-		marker = modified + "|" + length
+		marker = lastMod + "|" + length
+	}
+	available := cur.Marker != "" && cur.Marker != marker
+	if !available && cur.Marker == "" && cur.Path != "" {
+		if localInfo, statErr := os.Stat(cur.Path); statErr == nil {
+			if size > 0 && size != localInfo.Size() {
+				available = true
+			} else if lastMod != "" {
+				if remoteMod, parseErr := http.ParseTime(lastMod); parseErr == nil && remoteMod.After(localInfo.ModTime().Add(time.Minute)) {
+					available = true
+				}
+			}
+		}
 	}
 	u := resp.Request.URL
-	return &Result{Available: cur.Marker != "" && cur.Marker != marker, URL: u.String(), FileName: path.Base(u.Path), Size: size, Marker: marker}, nil
+	return &Result{Available: available, URL: u.String(), FileName: path.Base(u.Path), Size: size, Marker: marker}, nil
 }

@@ -114,6 +114,77 @@ func TestStatic(t *testing.T) {
 		t.Fatal("missing marker accepted")
 	}
 }
+
+func TestStaticFallbackAndFirstCheck(t *testing.T) {
+	headStatus := http.StatusForbidden
+	etag := `"v1"`
+	lastMod := ""
+	remoteBody := []byte("0123456789")
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead {
+			w.WriteHeader(headStatus)
+			return
+		}
+		if etag != "" {
+			w.Header().Set("ETag", etag)
+		}
+		if lastMod != "" {
+			w.Header().Set("Last-Modified", lastMod)
+		}
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes 0-0/%d", len(remoteBody)))
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write(remoteBody[:1])
+	}))
+	defer server.Close()
+
+	localFile := filepath.Join(t.TempDir(), "local.AppImage")
+	if err := os.WriteFile(localFile, []byte("12345"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	oldTime := time.Now().Add(-2 * time.Hour).UTC()
+	if err := os.Chtimes(localFile, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+
+	s := staticSource{server.URL + "/app.AppImage"}
+	// 403 and 400 on HEAD both fall back to ranged GET, and size mismatch flags first-check update.
+	for _, code := range []int{http.StatusForbidden, http.StatusBadRequest} {
+		headStatus = code
+		r, err := s.Check(context.Background(), server.Client(), Current{Path: localFile})
+		if err != nil {
+			t.Fatalf("HEAD %d fallback failed: %v", code, err)
+		}
+		if !r.Available {
+			t.Fatalf("expected Available=true when remote size (%d) != local size (5)", r.Size)
+		}
+	}
+
+	// Matching size + newer Last-Modified -> Available on first check.
+	if err := os.WriteFile(localFile, remoteBody, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(localFile, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+	etag = ""
+	lastMod = time.Now().UTC().Format(http.TimeFormat)
+	r, err := s.Check(context.Background(), server.Client(), Current{Path: localFile})
+	if err != nil || !r.Available {
+		t.Fatalf("expected Available=true when Last-Modified is newer: r=%+v err=%v", r, err)
+	}
+
+	// Matching size + equal Last-Modified -> Up to date on first check.
+	nowTime := time.Now().UTC()
+	if err := os.Chtimes(localFile, nowTime, nowTime); err != nil {
+		t.Fatal(err)
+	}
+	lastMod = nowTime.Format(http.TimeFormat)
+	r, err = s.Check(context.Background(), server.Client(), Current{Path: localFile})
+	if err != nil || r.Available {
+		t.Fatalf("expected Available=false when size and mtime match: r=%+v err=%v", r, err)
+	}
+}
 func TestDownloadVerify(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/missing" {

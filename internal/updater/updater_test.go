@@ -229,6 +229,10 @@ func TestZsyncApply(t *testing.T) {
 func TestStatic(t *testing.T) {
 	m := manager(t)
 	a := installed(t, m)
+	orig, err := os.ReadFile(a.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	target, err := os.ReadFile(fixture(t, "2.0"))
 	if err != nil {
 		t.Fatal(err)
@@ -236,11 +240,13 @@ func TestStatic(t *testing.T) {
 	var changed atomic.Bool
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tag := `"one"`
+		body := orig
 		if changed.Load() {
 			tag = `"two"`
+			body = target
 		}
 		w.Header().Set("ETag", tag)
-		http.ServeContent(w, r, "file.AppImage", time.Time{}, bytes.NewReader(target))
+		http.ServeContent(w, r, "file.AppImage", time.Time{}, bytes.NewReader(body))
 	}))
 	defer s.Close()
 	if _, err = m.SetUpdateInfo(a.ID, "static|"+s.URL+"/file.AppImage"); err != nil {
