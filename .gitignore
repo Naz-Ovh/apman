@@ -1,0 +1,4 @@
+bin/
+.agents/
+.claude/
+skills-lock.json
