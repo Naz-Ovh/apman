@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -28,7 +29,6 @@ func (a *App) openAddDialog() {
 	if a.installing || a.pickAppImages == nil {
 		return
 	}
-	move := a.moveOnInstall
 	go func() {
 		paths, err := a.pickAppImages()
 		if a.ctx.Err() != nil {
@@ -44,12 +44,80 @@ func (a *App) openAddDialog() {
 			return
 		}
 		a.dispatch(func() {
-			a.installFiles(paths, move)
+			a.requestInstallConfirm(paths)
 		})
 	}()
 }
 
-func (a *App) installFiles(paths []string, move bool) {
+func (a *App) requestInstallConfirm(paths []string) {
+	if len(paths) == 0 || a.installing {
+		return
+	}
+	a.confirmInstallOpen = true
+	a.confirmInstallLoading = true
+	a.confirmInstallMove = false
+	a.confirmInstallLink = false
+	a.confirmInstallBinName = ""
+	a.confirmInstallErr = ""
+	a.confirmInstallItems = nil
+	list := append([]string(nil), paths...)
+	go func() {
+		installed := a.listAppsLocked()
+		items := make([]installCandidate, 0, len(list))
+		for _, p := range list {
+			if a.ctx.Err() != nil {
+				return
+			}
+			items = append(items, inspectCandidate(p, installed))
+		}
+		a.dispatch(func() {
+			a.confirmInstallItems = items
+			if len(items) == 1 {
+				a.confirmInstallBinName = items[0].SuggestedBin
+				a.confirmInstallLink = items[0].Terminal
+			}
+			a.confirmInstallLoading = false
+		})
+	}()
+}
+
+func (a *App) cancelInstallConfirm() {
+	a.confirmInstallOpen = false
+	a.confirmInstallLoading = false
+	a.confirmInstallErr = ""
+	a.confirmInstallItems = nil
+}
+
+func (a *App) confirmAndInstall() {
+	if a.confirmInstallLoading || a.installing {
+		return
+	}
+	var paths []string
+	for _, cand := range a.confirmInstallItems {
+		if cand.Err == nil && !cand.AlreadyInstalled {
+			paths = append(paths, cand.Path)
+		}
+	}
+	binName := ""
+	if len(paths) == 1 && a.confirmInstallLink {
+		valid, err := integrate.ValidateBinName(a.confirmInstallBinName)
+		if err != nil {
+			a.confirmInstallErr = err.Error()
+			return
+		}
+		binName = valid
+	}
+	move := a.confirmInstallMove
+	a.confirmInstallErr = ""
+	a.confirmInstallOpen = false
+	a.confirmInstallItems = nil
+	if len(paths) == 0 {
+		return
+	}
+	a.installFiles(paths, move, binName)
+}
+
+func (a *App) installFiles(paths []string, move bool, binName string) {
 	if len(paths) == 0 || a.installing {
 		return
 	}
@@ -60,11 +128,15 @@ func (a *App) installFiles(paths []string, move bool) {
 			if a.ctx.Err() != nil {
 				break
 			}
+			optBin := ""
+			if len(paths) == 1 {
+				optBin = binName
+			}
 			var installed store.App
 			var apps []store.App
 			err := a.upd.WithManager(func(m *integrate.Manager) error {
 				var e error
-				installed, e = m.Install(p, integrate.InstallOptions{Move: move})
+				installed, e = m.Install(p, integrate.InstallOptions{Move: move, BinName: optBin})
 				if e == nil {
 					apps = m.DB.List()
 				}
@@ -98,6 +170,47 @@ func (a *App) installFiles(paths []string, move bool) {
 			if len(errs) > 0 {
 				a.showAlert("Could not install AppImage", strings.Join(errs, "\n"))
 			}
+		})
+	}()
+}
+
+func (a *App) replaceCandidate(cand installCandidate, move bool) {
+	if a.installing || !canReplaceCandidate(cand) {
+		return
+	}
+	a.confirmInstallErr = ""
+	a.confirmInstallOpen = false
+	a.confirmInstallItems = nil
+	a.installing = true
+	go func() {
+		var replaced store.App
+		var apps []store.App
+		err := a.upd.WithManager(func(m *integrate.Manager) error {
+			var e error
+			replaced, e = m.ReplaceWithOptions(cand.InstalledApp.ID, cand.Path, integrate.InstallOptions{Move: move})
+			if e == nil {
+				apps = m.DB.List()
+			}
+			return e
+		})
+		a.dispatch(func() {
+			a.installing = false
+			if err != nil {
+				a.showAlert("Could not replace AppImage", fmt.Sprintf("%s: %v", cand.FileName, err))
+				return
+			}
+			a.selectedID = replaced.ID
+			a.setApps(apps)
+			if a.lastViewedApp.ID == replaced.ID {
+				a.lastViewedApp = replaced
+			}
+			delete(a.checks, replaced.ID)
+			if replaced.UpdateInfo != "" {
+				a.checkOne(replaced)
+			} else {
+				a.checks[replaced.ID] = updater.Check{App: replaced, Status: updater.StatusNoSource}
+			}
+			a.enqueueToast(ui.Toast{Title: "Replaced " + replaced.Name, Type: "success"})
 		})
 	}()
 }
@@ -313,6 +426,9 @@ func (a *App) doRemove() {
 			delete(a.checks, id)
 			delete(a.checkingIDs, id)
 			a.setApps(apps)
+			if a.router != nil && a.router.Path() == "/apps/"+id {
+				a.goBack()
+			}
 			a.enqueueToast(ui.Toast{Title: "Removed " + name})
 		})
 	}()
@@ -373,6 +489,70 @@ func (a *App) saveSource(resetToEmbedded bool) {
 	}()
 }
 
+func (a *App) openBinLinkModal(app store.App) {
+	a.binLinkAppID = app.ID
+	a.binLinkApp = app.Name
+	a.binLinkCur = app.BinLink
+	a.binLinkErr = ""
+	if app.BinLink != "" {
+		a.binLinkInput = filepath.Base(app.BinLink)
+	} else {
+		var desktopBytes []byte
+		if app.DesktopFile != "" {
+			desktopBytes, _ = os.ReadFile(app.DesktopFile)
+		}
+		a.binLinkInput = integrate.SuggestBinName(app.Name, desktopBytes)
+	}
+	a.binLinkOpen = true
+}
+
+func (a *App) saveBinLink(remove bool) {
+	id := a.binLinkAppID
+	if id == "" {
+		a.binLinkOpen = false
+		return
+	}
+	name := ""
+	if !remove {
+		valid, err := integrate.ValidateBinName(a.binLinkInput)
+		if err != nil {
+			a.binLinkErr = err.Error()
+			return
+		}
+		name = valid
+	}
+	a.binLinkErr = ""
+	go func() {
+		var updated store.App
+		var apps []store.App
+		err := a.upd.WithManager(func(m *integrate.Manager) error {
+			var e error
+			updated, e = m.SetBinLink(id, name)
+			if e != nil {
+				return e
+			}
+			apps = m.DB.List()
+			return nil
+		})
+		a.dispatch(func() {
+			if err != nil {
+				a.binLinkErr = err.Error()
+				return
+			}
+			a.binLinkOpen = false
+			a.setApps(apps)
+			if a.lastViewedApp.ID == id {
+				a.lastViewedApp = updated
+			}
+			if updated.BinLink != "" {
+				a.enqueueToast(ui.Toast{Title: "CLI command saved: " + filepath.Base(updated.BinLink), Type: "success"})
+			} else {
+				a.enqueueToast(ui.Toast{Title: "CLI command removed"})
+			}
+		})
+	}()
+}
+
 func (a *App) openSettingsModal() {
 	_ = a.upd.WithManager(func(m *integrate.Manager) error {
 		cfg := m.Config
@@ -382,6 +562,9 @@ func (a *App) openSettingsModal() {
 		a.cfgAppsDir = cfg.AppsDir
 		a.cfgKeepOld = cfg.KeepOldVersions
 		a.cfgCheckStartup = cfg.CheckOnStartup
+		reg := m.IsFileHandlerRegistered()
+		a.fileHandlerRegistered = reg
+		a.cfgHandleAppImages = reg
 		return nil
 	})
 	a.settingsErr = ""
@@ -419,6 +602,7 @@ func (a *App) saveSettings() {
 		a.settingsErr = "Apps folder must be an absolute path or start with ~/"
 		return
 	}
+	wantHandler := a.cfgHandleAppImages
 	cfg := store.Config{
 		AppsDir:         appsDir,
 		KeepOldVersions: a.cfgKeepOld,
@@ -432,6 +616,24 @@ func (a *App) saveSettings() {
 			if e != nil {
 				return e
 			}
+			curCfg := m.Config
+			if loaded, loadErr := store.LoadConfig(m.Paths.ConfigFile); loadErr == nil {
+				curCfg = loaded
+			}
+			cfg.FileHandlerPrompted = curCfg.FileHandlerPrompted
+
+			curRegistered := m.IsFileHandlerRegistered()
+			if wantHandler && !curRegistered {
+				if e = m.RegisterFileHandler(""); e != nil {
+					return e
+				}
+				cfg.FileHandlerPrompted = true
+			} else if !wantHandler && curRegistered {
+				if e = m.UnregisterFileHandler(); e != nil {
+					return e
+				}
+			}
+
 			nextPaths := cfg.Apply(basePaths)
 			if e = nextPaths.EnsureDirs(); e != nil {
 				return e
@@ -448,7 +650,58 @@ func (a *App) saveSettings() {
 				a.showAlert("Failed to save settings", err.Error())
 				return
 			}
+			a.fileHandlerRegistered = wantHandler
+			if wantHandler {
+				a.showHandlerPrompt = false
+			}
 			a.enqueueToast(ui.Toast{Title: "Settings saved", Type: "success"})
+		})
+	}()
+}
+
+func (a *App) allowFileHandler() {
+	go func() {
+		err := a.upd.WithManager(func(m *integrate.Manager) error {
+			if e := m.RegisterFileHandler(""); e != nil {
+				return e
+			}
+			cfg := m.Config
+			if loaded, loadErr := store.LoadConfig(m.Paths.ConfigFile); loadErr == nil {
+				cfg = loaded
+			}
+			cfg.FileHandlerPrompted = true
+			if e := store.SaveConfig(m.Paths.ConfigFile, cfg); e != nil {
+				return e
+			}
+			m.Config = cfg
+			return nil
+		})
+		a.dispatch(func() {
+			if err != nil {
+				a.showAlert("Could not register file handler", err.Error())
+				return
+			}
+			a.fileHandlerRegistered = true
+			a.showHandlerPrompt = false
+			a.enqueueToast(ui.Toast{Title: "Registered apman for .AppImage files", Type: "success"})
+		})
+	}()
+}
+
+func (a *App) dismissFileHandlerPrompt() {
+	a.showHandlerPrompt = false
+	go func() {
+		_ = a.upd.WithManager(func(m *integrate.Manager) error {
+			cfg := m.Config
+			if loaded, loadErr := store.LoadConfig(m.Paths.ConfigFile); loadErr == nil {
+				cfg = loaded
+			}
+			cfg.FileHandlerPrompted = true
+			if e := store.SaveConfig(m.Paths.ConfigFile, cfg); e != nil {
+				return e
+			}
+			m.Config = cfg
+			return nil
 		})
 	}()
 }

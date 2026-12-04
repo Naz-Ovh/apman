@@ -99,7 +99,7 @@ func TestLifecycle(t *testing.T) {
 	contains(t, out, "Installed Foo App 1.0 as foo-app")
 	_, err := invoke(t, 1, "install", src)
 	contains(t, err, "already installed")
-	path := filepath.Join(os.Getenv("HOME"), "Applications", "foo-app.AppImage")
+	path := filepath.Join(os.Getenv("XDG_DATA_HOME"), "apman", "apps", "foo-app.AppImage")
 	if _, e := os.Stat(path); e != nil {
 		t.Fatal(e)
 	}
@@ -160,5 +160,115 @@ func TestMoveFlagAfterFile(t *testing.T) {
 	invoke(t, 0, "install", src, "--move")
 	if _, e := os.Stat(src); !os.IsNotExist(e) {
 		t.Fatal(e)
+	}
+}
+
+func TestExtractOpenFiles(t *testing.T) {
+	tmp := filepath.Join(t.TempDir(), "plainbinary")
+	if err := os.WriteFile(tmp, []byte("x"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	files, ok := extractOpenFiles([]string{"/tmp/foo.AppImage", "file:///tmp/my%20app.AppImage"})
+	if !ok || len(files) != 2 || files[0] != "/tmp/foo.AppImage" || files[1] != "/tmp/my app.AppImage" {
+		t.Fatalf("unexpected extracted files: ok=%v files=%v", ok, files)
+	}
+	files, ok = extractOpenFiles([]string{tmp})
+	if !ok || len(files) != 1 || files[0] != tmp {
+		t.Fatalf("expected existing file without extension to match: ok=%v files=%v", ok, files)
+	}
+	for _, args := range [][]string{
+		{"--help"},
+		{"help"},
+		{"install", "/tmp/foo.AppImage"},
+		{"list"},
+		{"unknown"},
+	} {
+		if _, ok := extractOpenFiles(args); ok {
+			t.Fatalf("did not expect %v to route to open-files preview", args)
+		}
+	}
+}
+
+func TestRegisterCommand(t *testing.T) {
+	setup(t)
+
+	// Declined prompt does not register handler.
+	var out, errBuf bytes.Buffer
+	if code := runWithInput([]string{"register"}, strings.NewReader("n\n"), &out, &errBuf); code != 0 {
+		t.Fatalf("decline exit %d stderr=%s", code, errBuf.String())
+	}
+	contains(t, out.String(), "Canceled.")
+	if m2 := open(&bytes.Buffer{}); m2.IsFileHandlerRegistered() {
+		t.Fatal("expected handler not to be registered when declined")
+	}
+
+	// Accepted interactive prompt registers handler.
+	out.Reset()
+	errBuf.Reset()
+	if code := runWithInput([]string{"register"}, strings.NewReader("y\n"), &out, &errBuf); code != 0 {
+		t.Fatalf("accept exit %d stderr=%s", code, errBuf.String())
+	}
+	contains(t, out.String(), "Registered apman")
+	if m2 := open(&bytes.Buffer{}); !m2.IsFileHandlerRegistered() {
+		t.Fatal("expected handler to be registered after accepting prompt")
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	if code := runWithInput([]string{"register", "--unregister"}, strings.NewReader(""), &out, &errBuf); code != 0 {
+		t.Fatalf("unregister exit %d stderr=%s", code, errBuf.String())
+	}
+	contains(t, out.String(), "Removed apman")
+	if m2 := open(&bytes.Buffer{}); m2.IsFileHandlerRegistered() {
+		t.Fatal("expected handler to be unregistered")
+	}
+
+	// --yes skips interactive prompt.
+	out.Reset()
+	errBuf.Reset()
+	if code := runWithInput([]string{"register", "--yes"}, strings.NewReader(""), &out, &errBuf); code != 0 {
+		t.Fatalf("register --yes exit %d stderr=%s", code, errBuf.String())
+	}
+	contains(t, out.String(), "Registered apman")
+	if m2 := open(&bytes.Buffer{}); !m2.IsFileHandlerRegistered() {
+		t.Fatal("expected handler to be registered after --yes")
+	}
+}
+
+func TestInstallBinAndLinkCommand(t *testing.T) {
+	setup(t)
+	src := fixture(t, "1.0")
+	out, _ := invoke(t, 0, "install", "--bin", "foo-cli", src)
+	contains(t, out, "CLI command: foo-cli")
+	linkPath := filepath.Join(os.Getenv("HOME"), ".local", "bin", "foo-cli")
+	if target, err := os.Readlink(linkPath); err != nil || !strings.HasSuffix(target, "foo-app.AppImage") {
+		t.Fatalf("expected symlink at %s, target=%q err=%v", linkPath, target, err)
+	}
+
+	out, _ = invoke(t, 0, "info", "foo-app")
+	contains(t, out, "CLI command:")
+	contains(t, out, "foo-cli")
+
+	out, _ = invoke(t, 0, "link", "foo-app", "foo2")
+	contains(t, out, "Linked foo2")
+	if _, err := os.Lstat(linkPath); !os.IsNotExist(err) {
+		t.Fatalf("expected old symlink removed, err=%v", err)
+	}
+	linkPath2 := filepath.Join(os.Getenv("HOME"), ".local", "bin", "foo2")
+	if _, err := os.Lstat(linkPath2); err != nil {
+		t.Fatalf("expected new symlink %s: %v", linkPath2, err)
+	}
+
+	out, _ = invoke(t, 0, "link", "--remove", "foo-app")
+	contains(t, out, "Removed CLI command")
+	if _, err := os.Lstat(linkPath2); !os.IsNotExist(err) {
+		t.Fatalf("expected symlink removed, err=%v", err)
+	}
+
+	v2 := fixture(t, "2.0")
+	out, _ = invoke(t, 0, "install", "--replace", v2)
+	contains(t, out, "Replaced Foo App 2.0 as foo-app")
+	if _, err := os.Stat(v2); err != nil {
+		t.Fatalf("expected source file kept on copy replace: %v", err)
 	}
 }
